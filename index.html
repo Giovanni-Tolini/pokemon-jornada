@@ -428,6 +428,10 @@ function competitionStageName(kind,stage){
   : ['Rodada de 32','Rodada de 16','Oitavas de final','Quartas de final','Semifinal','Final'];
  return labels[Math.max(0,Math.min(labels.length-1,Number(stage)||0))]||'Etapa '+((Number(stage)||0)+1);
 }
+// Expõe os nomes e níveis das etapas para battle-effects.js, que é carregado
+// em um script separado e precisa acessar essas funções pelo escopo global.
+window.competitionStageName = competitionStageName;
+window.competitionStageLevels = competitionStageLevels;
 function competitionStageLevels(kind,stage){
  const regional=[[17,18],[19,20],[21,22],[22,23]];
  const league=[[55,56],[57,58],[59,60],[61,62],[63,64],[64,65]];
@@ -1911,5 +1915,69 @@ button:hover{filter:none;background:rgba(255,255,255,.28)}
 })();
 
 </script>
+
+<script>
+/* Correção da troca de Pokémon após uma derrota na Liga e no torneio.
+   Mantém a lógica original de recompensas e acrescenta uma verificação de
+   segurança caso o handler original não avance para o próximo adversário. */
+(() => {
+  const originalPlayerMove = window.playerMove;
+  const originalFinishOpponent = window.finishOpponent;
+
+  window.playerMove = async function (moveIndex) {
+    const battle = state.activeBattle;
+    if (!battle || battle._playerActionBusy || battle._resolvingDefeat) return;
+
+    battle._playerActionBusy = true;
+    try {
+      return await originalPlayerMove(moveIndex);
+    } finally {
+      if (state.activeBattle === battle && !battle._resolvingDefeat) {
+        battle._playerActionBusy = false;
+      }
+    }
+  };
+
+  window.finishOpponent = async function () {
+    const battle = state.activeBattle;
+    if (!battle || battle._resolvingDefeat) return;
+
+    battle._resolvingDefeat = true;
+    const defeatedIndex = Number(battle.trainerIndex) || 0;
+    if (battle.enemy) battle.enemy.hp = 0;
+    battle.enemyHp = 0;
+
+    try {
+      await originalFinishOpponent();
+
+      // Salvaguarda: se a rotina original não trocou o Pokémon, faça a troca.
+      if (state.activeBattle === battle &&
+          battle.enemyHp <= 0 &&
+          (Number(battle.trainerIndex) || 0) === defeatedIndex) {
+        if (battle.trainerTeam && defeatedIndex + 1 < battle.trainerTeam.length) {
+          battle.trainerIndex = defeatedIndex + 1;
+          battle.enemy = battle.trainerTeam[battle.trainerIndex];
+          battle.enemyHp = battle.enemy.hp;
+          battle.turn = 'player';
+          battle.turnNumber = (battle.turnNumber || 0) + 1;
+          battle.log = (battle.trainerName || battle.leader || 'O adversário') +
+            ' enviou ' + cap(battle.enemy.name) + '!';
+          save(true);
+          renderBattle();
+        } else if (typeof window.completeTrainerBattle === 'function') {
+          await window.completeTrainerBattle(battle);
+        }
+      }
+    } finally {
+      if (state.activeBattle === battle) {
+        battle._resolvingDefeat = false;
+        battle._playerActionBusy = false;
+        battle.actionBusy = false;
+      }
+    }
+  };
+})();
+</script>
+
 <script src="battle-effects.js"></script>
 </body></html>
